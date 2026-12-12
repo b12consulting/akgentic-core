@@ -282,6 +282,7 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
 
     @override
     def on_stop(self) -> None:
+        """Finish teardown: notify subscribers, clear them and release ``stop()`` waiters."""
         self._cancel_stop_backstop()
         self._notify_subscribers_lifecycle("on_stop", self.team_id)
         super().on_stop()

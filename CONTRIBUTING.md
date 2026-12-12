@@ -92,3 +92,21 @@ Before submitting a PR:
 - [ ] `uv run pytest` passes with 80%+ coverage
 - [ ] All public APIs have type hints
 - [ ] All public APIs have Google-style docstrings
+
+## Public API
+
+The public API is the `__all__` of `akgentic.core`, `akgentic.core.messages`,
+`akgentic.core.utils` and `akgentic.core.diagnostics`. Every other module is internal,
+even without a leading underscore. Note that a class's module path is also written
+into stored documents (`__model__` tags), so moving a class is a data change too.
+
+- Adding, removing or moving a public name fails `tests/test_api_contract.py` until
+  you regenerate the snapshot: `UPDATE_API_SNAPSHOT=1 uv run pytest tests/test_api_contract.py`.
+- Removing, renaming or moving a public name needs an entry in
+  `src/akgentic/core/_compat.py` (`MOVED`): it gives a deprecated import alias for one
+  release cycle and a permanent redirect for stored documents. See that module's docstring.
+- A new module-level name must be exported, prefixed with `_`, or listed in `INTERNAL`
+  in the contract test.
+- Consumers can migrate deep imports with `scripts/migrate_core_imports.py`, and
+  block new ones with the TID251 table that `--ruff-config` prints.
+- Review rules for API changes live in `review-rules/`.
