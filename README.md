@@ -693,6 +693,8 @@ orch = system.proxy_ask(orchestrator_addr, Orchestrator)
 
 orch.get_team()                    # Active agent addresses (excludes Orchestrator)
 orch.get_team_member("@Writer")    # Find by name
+orch.reserve_member_name("@Writer")  # Reserve a free name (False if taken); release in finally
+orch.release_member_name("@Writer")  # End the reservation
 orch.get_messages()                # Full telemetry log
 orch.get_states()                  # Latest state per agent
 orch.get_events()                  # All EventMessages (optional agent_id/event_class filters)
