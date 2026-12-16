@@ -682,8 +682,11 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
         Returns:
             True if the name was free and is now reserved; False if it is taken.
         """
-        current_names = {member.name for member in self.get_team()}
-        if name == self.config.name or name in current_names or name in self._reserved_member_names:
+        if (
+            name == self.config.name
+            or name in self._reserved_member_names
+            or self.get_team_member(name) is not None
+        ):
             return False
         self._reserved_member_names.add(name)
         return True

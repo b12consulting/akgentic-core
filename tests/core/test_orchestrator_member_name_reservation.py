@@ -225,6 +225,9 @@ def test_name_differing_only_in_case_is_a_different_name() -> None:
     proxy = system.proxy_ask(orch, Orchestrator)
     _create_member(system, orch, "@Dev")
     assert proxy.reserve_member_name("@Writer") is True
+    # Control: the exact-case names are taken, so only the case differs below.
+    assert proxy.reserve_member_name("@Dev") is False
+    assert proxy.reserve_member_name("@Writer") is False
 
     assert proxy.reserve_member_name("@dev") is True
     assert proxy.reserve_member_name("@writer") is True
