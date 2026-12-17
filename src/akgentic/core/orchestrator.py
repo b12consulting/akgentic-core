@@ -252,8 +252,8 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
         # set_metadata for why it lives here rather than on state or config.
         self.team_metadata: SerializableBaseModel | None = None
 
-        # Team roster cache
-        self._current_team_members: list[ActorAddress] | None = None
+        # Team roster cache: (sender, StartMessage) of each current member
+        self._current_member_starts: list[tuple[ActorAddress, StartMessage]] | None = None
 
         # Member names held by an in-flight hire. Runtime state: a reservation
         # spans one createActor call, so it is never persisted.
@@ -402,7 +402,7 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
             sender: ActorAddress of sending agent
         """
         self.messages.append(message)
-        self._current_team_members = None  # Clear cache
+        self._current_member_starts = None  # Clear cache
         self._notify_subscribers_message("on_message", message)
 
     def receiveMsg_StopMessage(self, message: StopMessage, sender: ActorAddress) -> None:
@@ -422,7 +422,7 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
             sender: ActorAddress of sending agent
         """
         self.messages.append(message)
-        self._current_team_members = None  # Invalidate roster cache
+        self._current_member_starts = None  # Invalidate roster cache
 
         if self._stopping:
             # PHASE 2 gate (ADR-012 §2a): once the non-tool roster has emptied,
@@ -558,7 +558,7 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
         if isinstance(message, EventMessage) and isinstance(message.event, TeamStoppingEvent):
             return
         self.messages.append(message)
-        self._current_team_members = None  # Invalidate cache
+        self._current_member_starts = None  # Invalidate cache
         self._notify_subscribers_message("on_message", message)
 
     def emitMessage(self, message: Message) -> None:  # noqa: N802
@@ -609,25 +609,25 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
                 return child
         return self.createActor(actor_class, config=config)
 
-    def get_team(self) -> list[ActorAddress]:
-        """Get list of active agents (excludes Orchestrator role).
+    def _current_member_starts_list(self) -> list[tuple[ActorAddress, StartMessage]]:
+        """Return ``(sender, StartMessage)`` of each current member.
 
-        Team is computed from message history: agents that sent StartMessage
-        but not StopMessage. Result is cached and cleared when team membership changes.
-
-        Returns:
-            List of ActorAddress for active team members
+        The one "current member" rule, shared by ``get_team()`` and
+        ``get_member_descriptions()`` so the two can never disagree: agents that
+        sent a StartMessage but no StopMessage, the orchestrator excluded. When
+        an agent has several StartMessages the last one wins, in first-seen
+        order. Result is cached and cleared when team membership changes.
         """
-        if self._current_team_members is not None:
-            return self._current_team_members
+        if self._current_member_starts is not None:
+            return self._current_member_starts
 
         # Compute from message history using comprehensions.
         # Exclude the orchestrator ITSELF by identity (agent_id), not by role
         # string: the orchestrator is never its own team member, and a
         # role-string filter both misses a self that carries a non-orchestrator
         # role and wrongly drops legitimate sub-orchestrator members.
-        started_agentid_addr_dict = {
-            str(msg.sender.agent_id): msg.sender
+        started_agentid_start_dict = {
+            str(msg.sender.agent_id): (msg.sender, msg)
             for msg in self.messages
             if isinstance(msg, StartMessage)
             and msg.sender is not None
@@ -641,14 +641,26 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
 
         # Active = started but not stopped
         active = [
-            addr
-            for aid, addr in started_agentid_addr_dict.items()
+            sender_start
+            for aid, sender_start in started_agentid_start_dict.items()
             if aid not in stopped_agent_id_set
         ]
 
         # Cache result
-        self._current_team_members = active
+        self._current_member_starts = active
         return active
+
+    def get_team(self) -> list[ActorAddress]:
+        """Get list of active agents (excludes the orchestrator itself).
+
+        Team is computed from message history: agents that sent StartMessage
+        but not StopMessage. The computation is cached and cleared when team
+        membership changes.
+
+        Returns:
+            List of ActorAddress for active team members
+        """
+        return [sender for sender, _ in self._current_member_starts_list()]
 
     def get_team_member(self, name: str) -> ActorAddress | None:
         """Get a team member by name.
@@ -663,6 +675,25 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
             (mbr for mbr in self.get_team() if mbr.name == name),
             None,
         )
+
+    def get_member_descriptions(self) -> dict[uuid.UUID, str]:
+        """Map each described current member's ``agent_id`` to its own description.
+
+        A member's description is ``config.description`` from its StartMessage:
+        what that member is for, not the role's ``AgentCard.description``.
+        Current means exactly what ``get_team()`` means; the orchestrator is
+        excluded. A member with an empty description is left out, so a team
+        that describes nobody gets ``{}``. Replayed StartMessages count, so the
+        result holds after a resume.
+
+        Returns:
+            A fresh dict of agent_id -> description.
+        """
+        return {
+            sender.agent_id: start.config.description
+            for sender, start in self._current_member_starts_list()
+            if start.config.description
+        }
 
     def reserve_member_name(self, name: str) -> bool:
         """Reserve ``name`` for a member about to be created.
