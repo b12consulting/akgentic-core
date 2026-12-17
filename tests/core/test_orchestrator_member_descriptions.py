@@ -275,6 +275,28 @@ class TestGetMemberDescriptions:
         proxy.restore_message(_replayed_stop(second, team_id))
         system.shutdown()
 
+    def test_last_start_of_a_member_gives_its_description(self) -> None:
+        """An agent with two StartMessages is one member, described by the last.
+
+        A resume yields two per member: the re-created actor's own and the
+        replayed one, under the same ``agent_id``. ``get_team()`` keeps the last.
+        """
+        system = ActorSystem()
+        orch = _start_orchestrator(system)
+        proxy = system.proxy_ask(orch, Orchestrator)
+        team_id: uuid.UUID = proxy.team_id
+        member = _proxy_address("@Member", team_id)
+
+        proxy.restore_message(_replayed_start(member, team_id, "old job"))
+        proxy.restore_message(_replayed_start(member, team_id, "new job"))
+
+        assert [m.agent_id for m in proxy.get_team()] == [member.agent_id]
+        assert proxy.get_member_descriptions() == {member.agent_id: "new job"}
+
+        # A replayed member has no live actor to stop; see the test above.
+        proxy.restore_message(_replayed_stop(member, team_id))
+        system.shutdown()
+
     def test_hire_after_first_call_is_seen(self) -> None:
         """AC11: a hire, a fire and a replayed start after a cached answer are seen."""
         system = ActorSystem()
