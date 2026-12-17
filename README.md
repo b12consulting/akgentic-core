@@ -695,6 +695,7 @@ orch.get_team()                    # Active agent addresses (excludes Orchestrat
 orch.get_team_member("@Writer")    # Find by name
 orch.reserve_member_name("@Writer")  # Reserve a free name (False if taken); release in finally
 orch.release_member_name("@Writer")  # End the reservation
+orch.get_member_descriptions()     # agent_id -> description of each described current member
 orch.get_messages()                # Full telemetry log
 orch.get_states()                  # Latest state per agent
 orch.get_events()                  # All EventMessages (optional agent_id/event_class filters)
@@ -904,6 +905,9 @@ class CoordinatorAgent(Akgent[BaseConfig, BaseState]):
 AgentCard catalog  → "What agent types exist?" (static capability directory)
 get_team()         → "What instances are running?" (dynamic runtime roster)
 ```
+
+`AgentCard.description` describes the role; `config.description` describes one
+member — what that instance is for, set when it is hired.
 
 **`can_be_hired`:**
 - Says whether an agent may hire this role at runtime. Defaults to `False` — a
