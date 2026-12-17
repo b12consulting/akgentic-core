@@ -8,8 +8,7 @@ Source: akgentic-framework/libs/akgentic/akgentic/core/akgent_config.py
 Example:
     >>> config = BaseConfig(name="worker-1", role="processor")
     >>> config.model_dump()
-    {'name': 'worker-1', 'role': 'processor', 'squad_id': None, 'description': '',
-     '__model__': ...}
+    {'name': 'worker-1', 'role': 'processor', 'squad_id': None, '__model__': ...}
 
     >>> # Extend for custom configurations
     >>> class WorkerConfig(BaseConfig):
@@ -58,26 +57,16 @@ class BaseConfig(SerializableBaseModel):
         name: Human-readable agent name for logging and identification.
         role: Agent role/type for categorization and routing.
         squad_id: Team/squad identifier for grouping related agents.
-        description: What this member is for, set when it is hired. Empty for a
-            member nobody described. Not the role's description, which is
-            ``AgentCard.description``.
 
     Example:
         >>> config = BaseConfig(name="worker-1", role="processor")
         >>> config.model_dump()
-        {'name': 'worker-1', 'role': 'processor', 'squad_id': None, 'description': '',
-         ...}
+        {'name': 'worker-1', 'role': 'processor', 'squad_id': None, ...}
     """
 
     name: str = ""
     role: str = ""
     squad_id: uuid.UUID | None = None
-    description: str = ""
-    """What this member is for, set when it is hired (e.g. "Braking system x Urban commute").
-
-    Empty for a member nobody described. Not the role's description, which is
-    ``AgentCard.description``.
-    """
 
 
 # Type alias for extensibility (AC: 2)

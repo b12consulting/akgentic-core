@@ -510,7 +510,7 @@ class TestRestoreSkipsTheAnnouncement:
     def test_the_roster_is_unaffected_by_the_skip(self) -> None:
         """The same log with and without the announcement yields the same roster.
 
-        The early return also skips ``self._current_member_starts = None``. That is
+        The early return also skips ``self._current_team_members = None``. That is
         correct rather than an oversight — ``get_team()`` derives the roster from
         ``StartMessage``/``StopMessage`` senders alone, so an ``EventMessage``
         never contributed to it and nothing it reads changed. This is the guard
