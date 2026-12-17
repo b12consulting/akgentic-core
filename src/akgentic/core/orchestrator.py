@@ -255,6 +255,10 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
         # Team roster cache
         self._current_team_members: list[ActorAddress] | None = None
 
+        # Member names held by an in-flight hire. Runtime state: a reservation
+        # spans one createActor call, so it is never persisted.
+        self._reserved_member_names: set[str] = set()
+
         # Shutdown flag
         self._stopping: bool = False
 
@@ -659,6 +663,46 @@ class Orchestrator(Akgent[BaseConfig, BaseState]):
             (mbr for mbr in self.get_team() if mbr.name == name),
             None,
         )
+
+    def reserve_member_name(self, name: str) -> bool:
+        """Reserve ``name`` for a member about to be created.
+
+        A name is taken when it is the orchestrator's own name, the name of a
+        current member (the started-not-stopped rule of ``get_team()``), or
+        already reserved. Matching is exact and case-sensitive.
+
+        Checking and reserving happen in one call, and the orchestrator handles
+        one message at a time, so of two concurrent callers only one can win.
+        The caller creates the member, then calls ``release_member_name`` in a
+        ``finally`` once ``createActor`` has returned.
+
+        Args:
+            name: Member name to reserve.
+
+        Returns:
+            True if the name was free and is now reserved; False if it is taken.
+        """
+        if (
+            name == self.config.name
+            or name in self._reserved_member_names
+            or self.get_team_member(name) is not None
+        ):
+            return False
+        self._reserved_member_names.add(name)
+        return True
+
+    def release_member_name(self, name: str) -> None:
+        """End the reservation of ``name``; a no-op if it is not reserved.
+
+        Releasing right after ``createActor`` returns leaves no window: the new
+        member's ``__init__`` ran in the caller's thread and already told this
+        orchestrator its ``StartMessage``, which sits in the inbox ahead of the
+        release, so the member holds the name by the time the reservation ends.
+
+        Args:
+            name: Member name to release.
+        """
+        self._reserved_member_names.discard(name)
 
     def get_messages(
         self, sender: ActorAddress | None = None, message_type: type | None = None
