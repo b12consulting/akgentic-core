@@ -239,7 +239,7 @@ flow automatically to the Orchestrator. Import them when building
 `EventSubscriber` implementations or handling errors programmatically:
 
 ```python
-from akgentic.core.messages.orchestrator import (
+from akgentic.core.messages import (
     SentMessage, ReceivedMessage, ProcessedMessage, HandledMessage,
     NotificationMessage, ErrorMessage, WarningMessage,
     StartMessage, StopMessage, StateChangedMessage, EventMessage,
@@ -767,7 +767,7 @@ exactly as for any other domain event:
 ```python
 from akgentic.core import EventSubscriber
 from akgentic.core.messages import Message
-from akgentic.core.messages.orchestrator import EventMessage, TeamStoppingEvent
+from akgentic.core.messages import EventMessage, TeamStoppingEvent
 
 class TeardownWatcher(EventSubscriber):
     def on_message(self, msg: Message) -> None:
@@ -951,7 +951,8 @@ response in a `ResultMessage` and sends it back to `msg.sender` — the agent th
 originally asked.
 
 ```python
-from akgentic.core import UserProxy, UserMessage, ActorAddress
+from akgentic.core import ActorAddress, UserProxy
+from akgentic.core.messages import UserMessage
 
 # Subclass to integrate with your UI
 class MyUserProxy(UserProxy):
