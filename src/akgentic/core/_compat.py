@@ -9,6 +9,8 @@ Both come from :data:`MOVED`. To move ``akgentic.core.foo.Bar`` to
 ``akgentic.core.baz.Bar``:
 
 1. Add ``"akgentic.core.foo.Bar": Moved("akgentic.core.baz.Bar", since=..., remove_in=...)``.
+   When a public name disappears from a namespace (a rename), add an entry for that path
+   too, e.g. ``"akgentic.core.Bar"``: code imports it, stored tags use the defining module.
 2. In ``akgentic/core/foo.py`` (keep the module as a shim if it otherwise goes away)
    add ``__getattr__ = deprecated_module_getattr(__name__)``. Importing the old
    name then works and emits a ``DeprecationWarning``.

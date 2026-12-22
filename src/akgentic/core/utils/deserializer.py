@@ -120,7 +120,8 @@ def _resolve_tagged_class(class_path: str, *, marker: str) -> type[Any]:
     try:
         return import_class(class_path)
     except (ImportError, AttributeError) as e:
-        if not _is_missing_path(class_path, e):
+        # The error is about the path import_class really tried, i.e. after any redirect.
+        if not _is_missing_path(resolve_class_path(class_path), e):
             raise
         raise UnresolvableClassError(f"Cannot resolve {marker} {class_path!r}: {e}") from e
 

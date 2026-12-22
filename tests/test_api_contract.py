@@ -13,6 +13,8 @@ These tests make every change to that surface deliberate:
 * After a deliberate change, regenerate the snapshot::
 
       UPDATE_API_SNAPSHOT=1 uv run pytest tests/test_api_contract.py
+
+  A breaking change is refused in this mode too, and leaves the snapshot as it was.
 """
 
 from __future__ import annotations
@@ -25,14 +27,16 @@ import os
 import pathlib
 import re
 import sys
+import tomllib
 import types
 import warnings
 from typing import Any, TypeVar
 
 import pytest
+from packaging.version import Version
 
 from akgentic.core import _compat
-from akgentic.core.utils import import_class
+from akgentic.core.utils import deserialize_object, import_class
 
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = PACKAGE_ROOT / "src"
@@ -103,12 +107,19 @@ def test_every_name_in_all_resolves() -> None:
         assert not missing, f"{ns}.__all__ lists names it does not define: {missing}"
 
 
-def test_public_api_matches_snapshot() -> None:
-    current = _current_api()
-    if os.environ.get("UPDATE_API_SNAPSHOT"):
-        SNAPSHOT.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n")
-    recorded: dict[str, dict[str, str]] = json.loads(SNAPSHOT.read_text())
+def _loads(class_path: str) -> bool:
+    """Whether a stored tag with this path still resolves, redirects included."""
+    try:
+        import_class(class_path)
+    except (ImportError, AttributeError):
+        return False
+    return True
 
+
+def _api_diff(
+    recorded: dict[str, dict[str, str]], current: dict[str, dict[str, str]]
+) -> tuple[list[str], list[str]]:
+    """Compare two API maps; return the breaking changes and all changes."""
     broken: list[str] = []
     changed: list[str] = []
     for ns in sorted(set(recorded) | set(current)):
@@ -118,20 +129,30 @@ def test_public_api_matches_snapshot() -> None:
             if before == after:
                 continue
             changed.append(f"{ns}.{name}: {before} -> {after}")
-            if after is None and f"{ns}.{name}" not in _compat.MOVED:
-                broken.append(f"removed {ns}.{name} without a deprecated alias")
-            elif (
-                before is not None
-                and after is not None
-                and before.startswith("akgentic.")
-                and _compat.resolve_class_path(before) != after
-            ):
+            if before is None:
+                continue
+            if after is None:
+                if f"{ns}.{name}" not in _compat.MOVED:
+                    broken.append(f"removed {ns}.{name} without a deprecated alias")
+                # Stored tags carry the defining module's path, not the namespace's.
+                if before.startswith("akgentic.") and not _loads(before):
+                    broken.append(f"removed {before}: stored documents would not load")
+            elif before.startswith("akgentic.") and _compat.resolve_class_path(before) != after:
                 broken.append(f"moved {before} -> {after}: stored documents would not load")
+    return broken, changed
 
+
+def _check_snapshot(snapshot: pathlib.Path, current: dict[str, dict[str, str]]) -> None:
+    """Fail on an unrecorded change; in update mode record it, unless it is breaking."""
+    recorded: dict[str, dict[str, str]] = json.loads(snapshot.read_text())
+    broken, changed = _api_diff(recorded, current)
     assert not broken, (
         "Breaking public API change. Add an entry to akgentic.core._compat.MOVED "
         "(see its module docstring), then update the snapshot.\n  " + "\n  ".join(broken)
     )
+    if os.environ.get("UPDATE_API_SNAPSHOT"):
+        snapshot.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n")
+        return
     assert not changed, (
         "Public API changed. If deliberate, run "
         "`UPDATE_API_SNAPSHOT=1 uv run pytest tests/test_api_contract.py` and commit "
@@ -139,18 +160,104 @@ def test_public_api_matches_snapshot() -> None:
     )
 
 
-def test_deprecated_names_still_import() -> None:
-    for old in _compat.MOVED:
-        module_path, name = old.rsplit(".", 1)
+def test_public_api_matches_snapshot() -> None:
+    _check_snapshot(SNAPSHOT, _current_api())
+
+
+def test_snapshot_update_refuses_a_breaking_change(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UPDATE_API_SNAPSHOT", "1")
+    snapshot = tmp_path / "snapshot.json"
+    current = _current_api()
+    recorded = {**current, "akgentic.core": {**current["akgentic.core"], "Gone": "value:Gone"}}
+    snapshot.write_text(json.dumps(recorded))
+
+    with pytest.raises(AssertionError, match=r"removed akgentic\.core\.Gone"):
+        _check_snapshot(snapshot, current)
+    assert json.loads(snapshot.read_text()) == recorded
+
+
+def test_snapshot_update_records_an_addition(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UPDATE_API_SNAPSHOT", "1")
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text("{}")
+    _check_snapshot(snapshot, _current_api())
+    assert json.loads(snapshot.read_text()) == _current_api()
+
+
+def test_rename_needs_an_entry_for_the_defining_path_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded = {"akgentic.core": {"OldName": "akgentic.core.agent.OldName"}}
+    current = {"akgentic.core": {"Akgent": "akgentic.core.agent.Akgent"}}
+    moved = _compat.Moved("akgentic.core.agent.Akgent", since="0.0", remove_in="9.9")
+
+    monkeypatch.setitem(_compat.MOVED, "akgentic.core.OldName", moved)
+    broken, _ = _api_diff(recorded, current)
+    assert broken == ["removed akgentic.core.agent.OldName: stored documents would not load"]
+
+    monkeypatch.setitem(_compat.MOVED, "akgentic.core.agent.OldName", moved)
+    broken, _ = _api_diff(recorded, current)
+    assert not broken
+
+
+def _package_version() -> Version:
+    """The version in pyproject.toml; installed metadata can lag behind it."""
+    pyproject = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text())
+    return Version(pyproject["project"]["version"])
+
+
+def _alias_problem(old: str) -> str | None:
+    """Why importing the deprecated name *old* does not work as promised, if it does not."""
+    module_path, name = old.rsplit(".", 1)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         try:
-            module = importlib.import_module(module_path)
-        except ModuleNotFoundError:
-            continue  # alias period over and shim removed; the data redirect remains
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            if not hasattr(module, name):
-                continue  # alias removed at remove_in
-        assert any(issubclass(w.category, DeprecationWarning) for w in caught), old
+            getattr(importlib.import_module(module_path), name)
+        except (ImportError, AttributeError) as e:
+            return f"{old}: no import alias before remove_in ({e})"
+    if not any(issubclass(w.category, DeprecationWarning) for w in caught):
+        return f"{old}: importing it emits no DeprecationWarning"
+    return None
+
+
+def _moved_problems(version: Version) -> list[str]:
+    """Every way the MOVED table breaks its promises at *version*."""
+    problems = []
+    for old, entry in _compat.MOVED.items():
+        if _compat.resolve_class_path(old) in _compat.MOVED:
+            problems.append(f"{old}: redirect cycle")
+        elif not _loads(old):
+            problems.append(f"{old}: target {entry.new} does not resolve")
+        elif version < Version(entry.remove_in) and (problem := _alias_problem(old)):
+            problems.append(problem)
+    return problems
+
+
+def test_moved_entries_keep_their_promises() -> None:
+    problems = _moved_problems(_package_version())
+    assert not problems, "Broken _compat.MOVED entries:\n  " + "\n  ".join(problems)
+
+
+def _module_level_names(tree: ast.Module) -> list[str]:
+    """Names a module defines at top level: classes, functions, assignments, type aliases."""
+    names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.append(node.name)
+        elif isinstance(node, ast.Assign):
+            names.extend(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.append(node.target.id)
+        elif isinstance(node, ast.TypeAlias):
+            names.append(node.name.id)
+    return names
+
+
+def test_module_level_names_cover_every_definition_form() -> None:
+    source = "A = 1\nB: int = 2\ntype C = int\nclass D: ...\ndef e(): ...\nasync def f(): ...\n"
+    assert _module_level_names(ast.parse(source)) == ["A", "B", "C", "D", "e", "f"]
 
 
 def test_no_unclassified_public_names() -> None:
@@ -162,16 +269,8 @@ def test_no_unclassified_public_names() -> None:
             continue
         modname = ".".join(path.relative_to(SRC).with_suffix("").parts)
         module = importlib.import_module(modname)
-        for node in ast.parse(path.read_text()).body:
-            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                name = node.name
-            elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-                name = node.targets[0].id
-                if name == "logger":
-                    continue
-            else:
-                continue
-            if name.startswith("_") or f"{modname}.{name}" in INTERNAL:
+        for name in _module_level_names(ast.parse(path.read_text())):
+            if name == "logger" or name.startswith("_") or f"{modname}.{name}" in INTERNAL:
                 continue
             obj = getattr(module, name, None)
             if id(obj) in exported or (obj is not None and name in exported_names):
@@ -288,3 +387,34 @@ def test_relocation_chains_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(_compat.MOVED, "b.X", _compat.Moved("c.X", "1", "2"))
     assert _compat.resolve_class_path("a.X") == "c.X"
     assert _compat.resolve_class_path("unrelated.Y") == "unrelated.Y"
+
+
+def test_moved_problems_accepts_a_working_entry(shim_module: types.ModuleType) -> None:
+    assert _moved_problems(Version("1.0")) == []
+
+
+def test_moved_problems_reports_a_missing_alias_until_remove_in(
+    shim_module: types.ModuleType,
+) -> None:
+    del shim_module.__getattr__
+    assert "no import alias" in _moved_problems(Version("1.0"))[0]
+    assert _moved_problems(Version("9.9")) == []
+
+
+def test_moved_problems_reports_cycles_and_dead_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(_compat.MOVED, "a.X", _compat.Moved("b.X", "1", "2"))
+    monkeypatch.setitem(_compat.MOVED, "b.X", _compat.Moved("a.X", "1", "2"))
+    monkeypatch.setitem(_compat.MOVED, "c.X", _compat.Moved("akgentic.core.gone.X", "1", "2"))
+    assert _moved_problems(Version("3")) == [
+        "a.X: redirect cycle",
+        "b.X: redirect cycle",
+        "c.X: target akgentic.core.gone.X does not resolve",
+    ]
+
+
+@pytest.mark.parametrize("target", ["akgentic.core.gone.X", "akgentic.core.agent_card.Gone"])
+def test_list_element_with_a_dead_redirect_is_dropped(
+    target: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(_compat.MOVED, "akgentic.core.old.X", _compat.Moved(target, "1", "2"))
+    assert deserialize_object([{"__model__": "akgentic.core.old.X"}, 1]) == [1]

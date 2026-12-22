@@ -102,6 +102,7 @@ into stored documents (`__model__` tags), so moving a class is a data change too
 
 - Adding, removing or moving a public name fails `tests/test_api_contract.py` until
   you regenerate the snapshot: `UPDATE_API_SNAPSHOT=1 uv run pytest tests/test_api_contract.py`.
+  A breaking change is refused, and the snapshot left as it was, until `MOVED` covers it.
 - Removing, renaming or moving a public name needs an entry in
   `src/akgentic/core/_compat.py` (`MOVED`): it gives a deprecated import alias for one
   release cycle and a permanent redirect for stored documents. See that module's docstring.
