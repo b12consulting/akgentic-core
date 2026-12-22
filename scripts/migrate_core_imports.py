@@ -2,7 +2,9 @@
 
 ``from akgentic.core.messages.orchestrator import SentMessage`` becomes
 ``from akgentic.core.messages import SentMessage``. Names that have no public home
-stay where they are and are reported, so each can get an export or a decision.
+stay where they are and are reported, so each can get an export or a decision. An import
+that carries a comment (``# noqa``) or shares its line with other code is reported, not
+rewritten: migrate it by hand.
 
 Usage (dry run by default; run ``ruff check --fix --select I`` afterwards)::
 
@@ -52,12 +54,22 @@ def internal_modules() -> list[str]:
     return sorted(found)
 
 
-def rewrite(source: str, homes: dict[str, str]) -> tuple[str, list[str]]:
-    """Return the rewritten source and the names that have no public home."""
+def _is_standalone(lines: list[str], node: ast.ImportFrom) -> bool:
+    """Whether replacing the import's lines loses nothing: no comment, no other statement."""
+    end = node.end_lineno or node.lineno
+    before = lines[node.lineno - 1].encode()[: node.col_offset]
+    after = lines[end - 1].encode()[node.end_col_offset or 0 :]
+    has_comment = "#" in "".join(lines[node.lineno - 1 : end])
+    return not (before.strip() or after.strip() or has_comment)
+
+
+def rewrite(source: str, homes: dict[str, str]) -> tuple[str, list[str], list[int]]:
+    """Return the rewritten source, names without a public home, and lines to do by hand."""
     tree = ast.parse(source)
     lines = source.splitlines(keepends=True)
     leftovers: list[str] = []
     edits: list[tuple[int, int, str]] = []
+    manual: list[int] = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.ImportFrom) and node.module and node.level == 0):
             continue
@@ -79,6 +91,9 @@ def rewrite(source: str, homes: dict[str, str]) -> tuple[str, list[str]]:
                     leftovers.append(f"{node.module}.{alias.name}")
         if set(groups) == {node.module}:
             continue
+        if not _is_standalone(lines, node):
+            manual.append(node.lineno)
+            continue
         new = "".join(
             f"{indent}from {mod} import {', '.join(sorted(names))}\n"
             for mod, names in sorted(groups.items())
@@ -86,7 +101,7 @@ def rewrite(source: str, homes: dict[str, str]) -> tuple[str, list[str]]:
         edits.append((node.lineno - 1, node.end_lineno or node.lineno, new))
     for start, end, new in sorted(edits, reverse=True):
         lines[start:end] = [new]
-    return "".join(lines), leftovers
+    return "".join(lines), leftovers, sorted(manual)
 
 
 def main() -> int:
@@ -106,23 +121,33 @@ def main() -> int:
     homes = public_homes()
     changed = 0
     leftovers: collections.Counter[str] = collections.Counter()
+    by_hand: list[str] = []
     for root in args.paths:
         files = [root] if root.is_file() else sorted(root.rglob("*.py"))
         for path in files:
-            if SKIP_DIRS.intersection(path.parts) or "akgentic-core" in path.parts:
+            # Relative to root, so a checkout that itself lives under worktrees/ is scanned.
+            if (
+                SKIP_DIRS.intersection(path.relative_to(root).parts)
+                or "akgentic-core" in path.parts
+            ):
                 continue
             source = path.read_text()
             try:
-                new, left = rewrite(source, homes)
+                new, left, manual = rewrite(source, homes)
             except SyntaxError:
                 continue
             leftovers.update(left)
+            by_hand.extend(f"{path}:{line}" for line in manual)
             if new != source:
                 changed += 1
                 print(f"{'rewrote' if args.write else 'would rewrite'} {path}")
                 if args.write:
                     path.write_text(new)
     print(f"\n{changed} file(s) {'changed' if args.write else 'to change'}.")
+    if by_hand:
+        print("Migrate by hand (comment or other code on the import):")
+        for location in by_hand:
+            print(f"  {location}")
     if leftovers:
         print("Names without a public home (export them or mark them internal):")
         for name, count in leftovers.most_common():
