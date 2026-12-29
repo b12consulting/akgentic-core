@@ -1,15 +1,17 @@
-"""Pin the Pykka inbox internals that ``Akgent.consume_mailbox`` reaches into.
+"""Pin the inbox internals that ``Akgent.consume_mailbox`` reaches into.
 
 ``consume_mailbox`` removes entries from ``actor_ref.actor_inbox.queue`` while
 holding ``actor_inbox.mutex``, and relies on ``deque.remove`` matching envelopes
-by identity. None of that is Pykka's public API — it is the acknowledged cost of
-being able to purge a mailbox at all — so this test asserts the shape directly.
-A Pykka upgrade that changes it fails here, loudly, instead of silently breaking
-mailbox purging in production.
+by identity. None of that is Pykka's public API, and neither is the
+``_create_actor_inbox`` hook ``Akgent`` overrides to get that inbox, so this test
+asserts the shape directly. A Pykka upgrade that stops calling the hook, or that
+changes the envelopes, fails here, loudly, instead of silently breaking mailbox
+purging in production.
 
-The probe is a bare ``pykka.ThreadingActor``, not an ``Akgent``: the subject is
-the Pykka invariant itself, not akgentic-core semantics. Same precedent as
-``test_pykka_mailbox_drain_on_self_stop.py``.
+The probe is a bare ``pykka.ThreadingActor`` that borrows ``_create_actor_inbox``
+from ``Akgent``: the subject is the inbox ``Akgent`` creates, not the rest of its
+semantics. The probe must not define an inbox of its own, or it would pass with
+the override deleted.
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ import pykka
 import pytest
 from pykka._envelope import Envelope
 
+from akgentic.core.agent import Akgent
+
 TIMEOUT = 5.0
 
 
@@ -36,6 +40,8 @@ def cleanup_actors() -> Generator[None, None, None]:
 
 class _ParkedProbe(pykka.ThreadingActor):
     """Actor that parks inside a handler, so mail piles up unread behind it."""
+
+    _create_actor_inbox = staticmethod(Akgent._create_actor_inbox)
 
     def __init__(self, parked: threading.Event, release: threading.Event) -> None:
         super().__init__()
