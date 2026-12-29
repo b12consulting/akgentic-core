@@ -7,6 +7,7 @@ of UUID, datetime, ActorAddress, and nested Pydantic models.
 from akgentic.core.utils.deserializer import (
     ActorAddressDict,
     DeserializeContext,
+    UnresolvableClassError,
     deserialize_object,
     import_class,
     is_uuid_canonical,
@@ -20,11 +21,14 @@ from akgentic.core.utils.serializer import (
     serialize_type,
     snapshot_addresses,
 )
+from akgentic.core.utils.timer import Timer
 
 __all__ = [
     "ActorAddressDict",
     "DeserializeContext",
     "SerializableBaseModel",
+    "Timer",
+    "UnresolvableClassError",
     "deserialize_object",
     "get_field_serializers_map",
     "hydrate_addresses",

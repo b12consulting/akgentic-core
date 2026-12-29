@@ -22,20 +22,22 @@ from akgentic.core.actor_system_impl import (
     ExecutionContext,
     Statistics,
 )
-from akgentic.core.agent import Akgent, AkgentDeserializeContext
+from akgentic.core.agent import Akgent, AkgentDeserializeContext, AkgentType, WarningError
 from akgentic.core.agent_card import AgentCard
 from akgentic.core.agent_config import (
     AgentConfig,
     BaseConfig,
 )
 from akgentic.core.agent_state import AkgentStateObserver, BaseState
-from akgentic.core.orchestrator import EventSubscriber, Orchestrator
+from akgentic.core.orchestrator import STOP_TIMEOUT, EventSubscriber, Orchestrator
 from akgentic.core.user_proxy import UserProxy
 
 __all__ = [
     # Agent base class and proxies
     "Akgent",
     "AkgentDeserializeContext",
+    "AkgentType",
+    "WarningError",
     # Actor system
     "ActorSystem",
     "ExecutionContext",
@@ -63,6 +65,7 @@ __all__ = [
     # Orchestrator
     "Orchestrator",
     "EventSubscriber",
+    "STOP_TIMEOUT",
     # UserProxy
     "UserProxy",
 ]

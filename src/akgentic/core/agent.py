@@ -674,6 +674,15 @@ class Akgent(pykka.ThreadingActor, Generic[ConfigType, StateType]):  # noqa: UP0
     ## Event
     ##
     def notify_event(self, event: object) -> None:
+        """Publish a domain event to the orchestrator's event subscribers.
+
+        The event is wrapped in an :class:`~akgentic.core.messages.EventMessage` and
+        delivered through the same telemetry path as lifecycle messages.
+
+        Args:
+            event: The event payload, typically a ``SerializableBaseModel`` so it
+                survives persistence and replay.
+        """
         self._notify_orchestrator(EventMessage(event=event))
 
     ##
