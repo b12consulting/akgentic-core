@@ -20,9 +20,9 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.0.0",
-    # Below 4.6: it replaced the inbox queue that Akgent.consume_mailbox reads
-    # (tests/core/test_pykka_inbox_shape.py).
-    "pykka>=4.4.2,<4.6",
+    # Below 5: Akgent overrides _create_actor_inbox, which is private to Pykka and
+    # may change in a major version (tests/core/test_pykka_inbox_shape.py).
+    "pykka>=4.4.2,<5",
 ]
 
 [project.optional-dependencies]

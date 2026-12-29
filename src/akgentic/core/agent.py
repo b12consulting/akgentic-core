@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import queue
 import traceback as tb_module
 import uuid
 from types import TracebackType
@@ -307,6 +308,11 @@ class Akgent(pykka.ThreadingActor, Generic[ConfigType, StateType]):  # noqa: UP0
             ActorAddress of the orchestrator if available, None otherwise.
         """
         return self._orchestrator
+
+    @staticmethod
+    def _create_actor_inbox() -> queue.Queue[Any]:
+        """Keep the inbox a ``queue.Queue``: ``consume_mailbox`` needs its lock and deque."""
+        return queue.Queue()
 
     def get_mailbox(self) -> list[Message]:
         """Peek at the pending messages in this agent's mailbox, without dequeuing them.
