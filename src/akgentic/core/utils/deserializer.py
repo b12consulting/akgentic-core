@@ -17,7 +17,7 @@ from dataclasses import is_dataclass
 from importlib import import_module
 from typing import Any, TypedDict, cast
 
-from pydantic import PydanticUserError, TypeAdapter
+from pydantic import BaseModel, PydanticUserError, TypeAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -112,13 +112,26 @@ def _is_missing_path(class_path: str, error: ImportError | AttributeError) -> bo
 
 
 def _resolve_tagged_class(class_path: str, *, marker: str) -> type[Any]:
-    """Resolve a ``__model__`` / ``__type__`` tag; a path that is gone is UnresolvableClassError."""
+    """Resolve a ``__model__`` / ``__type__`` tag to a class the tag may name.
+
+    A ``__model__`` target is called with the tagged dict's values, so it must be a data type:
+    a ``BaseModel`` subclass or a dataclass. A ``__type__`` target is only returned, so any
+    class will do.
+
+    A path that is gone is an UnresolvableClassError. A refused target is a plain ``ValueError``,
+    so that the list branch raises it instead of dropping the element.
+    """
     try:
-        return import_class(class_path)
+        resolved: object = import_class(class_path)
     except (ImportError, AttributeError) as e:
         if not _is_missing_path(class_path, e):
             raise
         raise UnresolvableClassError(f"Cannot resolve {marker} {class_path!r}: {e}") from e
+    if not isinstance(resolved, type):
+        raise ValueError(f"{marker} {class_path!r} does not name a class")
+    if marker == "__model__" and not (issubclass(resolved, BaseModel) or is_dataclass(resolved)):
+        raise ValueError(f"{marker} {class_path!r} is neither a BaseModel nor a dataclass")
+    return resolved
 
 
 _type_adapter_cache: dict[type[Any], TypeAdapter[Any] | None] = {}
@@ -181,7 +194,9 @@ def deserialize_object(
         UnresolvableClassError: A ``ValueError`` raised when a __model__ / __type__ tag
             outside any list names a class path that no longer exists. Inside a list, the
             element is dropped with a WARNING instead.
-        ValueError: If model construction fails.
+        ValueError: If a __type__ tag does not name a class, or a __model__ tag names neither a
+            ``BaseModel`` subclass nor a dataclass (nothing is called, and a list does not drop
+            the element). Also if model construction fails.
         ImportError: Or whatever else the module raises, when a tagged module exists but fails
             its own import (a broken environment). It propagates raw, inside a list too.
     """

@@ -188,6 +188,54 @@ _UNRESOLVABLE_TAG_ROWS = [
 ]
 
 
+# What each stand-in below records when it is called or built. A refused tag leaves it empty.
+_CALLS: list[str] = []
+
+
+def _recording_function(**kwargs: object) -> None:
+    """A callable that is not a class."""
+    _CALLS.append("function")
+
+
+class _RecordingPlainClass:
+    """A class that is neither a model nor a dataclass."""
+
+    def __init__(self, **kwargs: object) -> None:
+        _CALLS.append("plain class")
+
+
+@dataclass
+class _RecordingDataclass:
+    """A valid tag target whose construction is recorded, callable once built."""
+
+    name: str = "x"
+
+    def __post_init__(self) -> None:
+        _CALLS.append("dataclass")
+
+    def __call__(self, **kwargs: object) -> None:
+        _CALLS.append("dataclass instance")
+
+
+class _UndecoratedSubclass(_RecordingDataclass):
+    """A dataclass by inheritance only."""
+
+
+_DATACLASS_INSTANCE = _RecordingDataclass()
+
+
+@pytest.fixture
+def calls() -> list[str]:
+    """The stand-ins' record, empty at the start of each test."""
+    _CALLS.clear()
+    return _CALLS
+
+
+def _path(name: str) -> str:
+    """The dotted path of a stand-in defined in this module."""
+    return f"{__name__}.{name}"
+
+
 class TestSerializeType:
     """Tests for serialize_type function."""
 
@@ -514,6 +562,110 @@ class TestDeserializeObject:
         """Should recursively deserialize tuple."""
         result = deserialize_object((1, 2, 3))
         assert result == (1, 2, 3)
+
+
+class TestATagResolvesToAType:
+    """A tag names a data type or a class; anything else is refused before it is called."""
+
+    @pytest.mark.parametrize(
+        "name", ["_recording_function", "_RecordingPlainClass", "_DATACLASS_INSTANCE"]
+    )
+    def test_a_model_tag_that_is_not_a_data_type_is_refused(
+        self, calls: list[str], name: str
+    ) -> None:
+        """Only a BaseModel subclass or a dataclass, as a class, may be called."""
+        with pytest.raises(ValueError, match="__model__") as exc_info:
+            deserialize_object({"__model__": _path(name), "arg": 1})
+
+        assert _path(name) in str(exc_info.value)
+        # A list drops an element on that error, which would hide the refusal.
+        assert not isinstance(exc_info.value, UnresolvableClassError)
+        assert calls == []
+
+    @pytest.mark.parametrize("name", ["_recording_function", "_DATACLASS_INSTANCE", "_CALLS"])
+    def test_a_type_tag_that_is_not_a_class_is_refused(self, calls: list[str], name: str) -> None:
+        """A function or a module-level value is not a type."""
+        with pytest.raises(ValueError, match="__type__") as exc_info:
+            deserialize_object({"__type__": _path(name)})
+
+        assert _path(name) in str(exc_info.value)
+        assert not isinstance(exc_info.value, UnresolvableClassError)
+        assert calls == []
+
+    def test_an_undecorated_subclass_of_a_dataclass_round_trips(self, calls: list[str]) -> None:
+        """``serialize`` tags it as it tags its parent, so its tag must load."""
+        original = _UndecoratedSubclass(name="n")
+        calls.clear()
+
+        result = deserialize_object(serialize(original))
+
+        assert type(result) is _UndecoratedSubclass
+        assert result == original
+
+    def test_a_type_tag_accepts_any_class(self, calls: list[str]) -> None:
+        """The data-type rule is for ``__model__`` only: a ``__type__`` is returned, not built."""
+        result = deserialize_object({"__type__": _path("_RecordingPlainClass")})
+
+        assert result is _RecordingPlainClass
+        assert calls == []
+
+    @pytest.mark.parametrize(
+        "wrap",
+        [
+            pytest.param(lambda bad: {"key": bad}, id="dict"),
+            pytest.param(lambda bad: ["kept", bad], id="list"),
+            pytest.param(lambda bad: ("kept", bad), id="tuple"),
+            pytest.param(
+                lambda bad: {"__model__": _path("PlainEvent"), "name": bad, "count": 1},
+                id="model-field",
+            ),
+        ],
+    )
+    def test_nesting_does_not_hide_a_refused_tag(
+        self, calls: list[str], caplog: pytest.LogCaptureFixture, wrap: Callable[[object], object]
+    ) -> None:
+        """It raises wherever it sits; a list does not drop it as it drops a deleted class."""
+        with pytest.raises(ValueError, match="_recording_function") as exc_info:
+            deserialize_object(wrap({"__model__": _path("_recording_function")}))
+
+        assert not isinstance(exc_info.value, UnresolvableClassError)
+        assert _deserializer_warnings(caplog) == []
+        assert calls == []
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            pytest.param({"__model__": _path("_recording_function")}, id="top-level"),
+            pytest.param(
+                {"name": "p", "collection": {"__model__": _path("_recording_function")}},
+                id="field",
+            ),
+            pytest.param(
+                {"name": "p", "unknown": [{"__model__": _path("_recording_function")}]},
+                id="undeclared-field",
+            ),
+        ],
+    )
+    def test_a_refused_tag_fails_model_validation(
+        self, calls: list[str], data: dict[str, object]
+    ) -> None:
+        """``SerializableBaseModel`` walks the raw payload, undeclared keys included."""
+        with pytest.raises(pydantic.ValidationError, match="_recording_function"):
+            _ConfigWithDirectField.model_validate(data)
+
+        assert calls == []
+
+    def test_the_children_of_a_refused_tag_are_not_built(self, calls: list[str]) -> None:
+        """The refusal comes before the walk of the tagged dict's own values."""
+        child = {"__model__": _path("_RecordingDataclass"), "name": "child"}
+        deserialize_object(child)
+        assert calls == ["dataclass"]  # the child is valid on its own, and recorded
+        calls.clear()
+
+        with pytest.raises(ValueError, match="_recording_function"):
+            deserialize_object({"__model__": _path("_recording_function"), "arg": child})
+
+        assert calls == []
 
 
 class TestAStaleListElementIsDropped:

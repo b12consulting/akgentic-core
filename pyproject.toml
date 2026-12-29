@@ -1,6 +1,6 @@
 [project]
 name = "akgentic-core"
-version = "1.6.0"
+version = "1.6.1"
 description = "Actor framework for building agent-based systems"
 readme = "README.md"
 authors = [
@@ -20,7 +20,9 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.0.0",
-    "pykka>=4.4.2",
+    # Below 4.6: it replaced the inbox queue that Akgent.consume_mailbox reads
+    # (tests/core/test_pykka_inbox_shape.py).
+    "pykka>=4.4.2,<4.6",
 ]
 
 [project.optional-dependencies]
